@@ -1,0 +1,87 @@
+{
+  "uid": "mqtt-test",
+  "title": "MQTT Test Messages",
+  "description": "Raw messages published to the test/# MQTT topics, for experimenting with new devices without touching the real topics. Payloads are shown exactly as received (stored as strings in the 7-day \"test\" bucket), newest first. Publish something with `just test-pub test/hello \"hi\"`.",
+  "tags": ["mqtt", "test"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "topic",
+        "label": "Topic",
+        "type": "query",
+        "datasource": { "type": "influxdb", "uid": "influxdb" },
+        "query": "import \"influxdata/influxdb/schema\"\n\nschema.tagValues(\n  bucket: \"test\",\n  tag: \"topic\",\n  predicate: (r) => r._measurement == \"mqtt_test\",\n  start: -7d\n)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Messages",
+      "description": "Number of test messages received in the selected time range, for the selected topics.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"test\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mqtt_test\" and r._field == \"value\")\n  |> filter(fn: (r) => r.topic =~ /^${topic:regex}$/)\n  |> group()\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Topics",
+      "description": "Distinct test topics that received messages in the selected time range.",
+      "type": "stat",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"test\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mqtt_test\" and r._field == \"value\")\n  |> filter(fn: (r) => r.topic =~ /^${topic:regex}$/)\n  |> keep(columns: [\"topic\"])\n  |> group()\n  |> distinct(column: \"topic\")\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Messages (newest first)",
+      "description": "Every message received on the selected test topics, raw payload as-is. Capped at the 500 most recent in the selected time range.",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 4, "w": 24, "h": 20 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "align": "left", "cellOptions": { "type": "auto", "wrapText": true } }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "Time" }, "properties": [{ "id": "custom.width", "value": 200 }] },
+          { "matcher": { "id": "byName", "options": "Topic" }, "properties": [{ "id": "custom.width", "value": 260 }] }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm" },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"test\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mqtt_test\" and r._field == \"value\")\n  |> filter(fn: (r) => r.topic =~ /^${topic:regex}$/)\n  |> keep(columns: [\"_time\", \"topic\", \"_value\"])\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 500)\n  |> rename(columns: {_time: \"Time\", topic: \"Topic\", _value: \"Message\"})"
+        }
+      ]
+    }
+  ]
+}

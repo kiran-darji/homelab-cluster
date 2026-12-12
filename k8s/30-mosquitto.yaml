@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mosquitto-data
+  namespace: docker-stack
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mosquitto
+  namespace: docker-stack
+  labels:
+    app: mosquitto
+    stack: docker-stack
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mosquitto
+  template:
+    metadata:
+      labels:
+        app: mosquitto
+        stack: docker-stack
+    spec:
+      nodeSelector:
+        role: storage
+      # Mosquitto refuses to load a world-readable password file and drops
+      # privileges to its own unprivileged `mosquitto` user (uid/gid 1883) at
+      # startup — same constraint the README documents for the compose
+      # version. fsGroup makes the Secret-mounted file group-owned by 1883;
+      # defaultMode 0640 keeps it group-readable but not world-readable.
+      securityContext:
+        fsGroup: 1883
+      containers:
+        - name: mosquitto
+          image: eclipse-mosquitto:2
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 1883
+          volumeMounts:
+            - name: config
+              mountPath: /mosquitto/config/mosquitto.conf
+              subPath: mosquitto.conf
+              readOnly: true
+            - name: passwd
+              mountPath: /mosquitto/config/passwd
+              subPath: passwd
+              readOnly: true
+            - name: data
+              mountPath: /mosquitto/data
+      volumes:
+        - name: config
+          configMap:
+            name: mosquitto-config
+        - name: passwd
+          secret:
+            secretName: mosquitto-passwd
+            defaultMode: 0640
+        - name: data
+          persistentVolumeClaim:
+            claimName: mosquitto-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mosquitto
+  namespace: docker-stack
+spec:
+  type: LoadBalancer
+  selector:
+    app: mosquitto
+  ports:
+    - port: 1883
+      targetPort: 1883

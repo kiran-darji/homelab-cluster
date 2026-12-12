@@ -1,0 +1,266 @@
+{
+  "uid": "stack-health",
+  "title": "Stack Health",
+  "description": "Self-monitoring for the monitoring stack itself: are all nodes reporting, is Telegraf successfully collecting and writing metrics, and how are Grafana/InfluxDB/Mosquitto doing. Useful for spotting a broken pipeline before it silently blanks out the other dashboards.",
+  "tags": ["stack-health"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Metrics Written/sec",
+      "description": "Rate at which Telegraf successfully writes metrics to InfluxDB. A sustained drop to zero usually means Telegraf can't reach InfluxDB, or InfluxDB is rejecting writes.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"internal_write\")\n  |> filter(fn: (r) => r._field == \"metrics_written\")\n  |> filter(fn: (r) => r.output == \"influxdb_v2\")\n  |> filter(fn: (r) => not exists r.alias or r.alias != \"test\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Write Errors",
+      "description": "Count of failed write attempts from Telegraf to InfluxDB over the selected time range. Should normally be 0 — anything nonzero is worth investigating with `just logs-for telegraf`.",
+      "type": "stat",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"internal_write\")\n  |> filter(fn: (r) => r._field == \"errors\")\n  |> filter(fn: (r) => r.output == \"influxdb_v2\")\n  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: false)\n  |> sum()"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Telegraf Memory (alloc)",
+      "description": "Telegraf's current Go heap allocation. A steadily climbing value (rather than fluctuating around a steady baseline) can indicate a memory leak in a plugin.",
+      "type": "stat",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"internal_memstats\")\n  |> filter(fn: (r) => r._field == \"alloc_bytes\")\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Metrics Gathered/sec",
+      "description": "Rate at which Telegraf collects metrics across all its input plugins (internal, prometheus, mqtt_consumer; per-pod stats are gathered by the separate telegraf-kubelet DaemonSet), before they're written to InfluxDB. Compare against 'Metrics Written/sec' — a persistent gap between the two points at a write bottleneck.",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"internal_agent\")\n  |> filter(fn: (r) => r._field == \"metrics_gathered\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Nodes: node-exporter",
+      "description": "Nodes whose node-exporter metrics (scraped by that node's telegraf-kubelet pod) arrived in the last 2 minutes. Compare with the kubelet count next to it: if only this one is low, node-exporter or its scrape is broken on a node.",
+      "type": "stat",
+      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -2m)\n  |> filter(fn: (r) => r._measurement == \"node_load1\" and exists r.node_name)\n  |> group(columns: [\"node_name\"])\n  |> last()\n  |> group()\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Nodes: kubelet",
+      "description": "Nodes whose kubelet stats (telegraf-kubelet DaemonSet) arrived in the last 2 minutes. If both node counts drop together, the whole node or its telegraf-kubelet pod is down.",
+      "type": "stat",
+      "gridPos": { "x": 20, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -2m)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_node\" and exists r.node_name)\n  |> group(columns: [\"node_name\"])\n  |> last()\n  |> group()\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Gather Time by Input Plugin",
+      "description": "How long each Telegraf input plugin (internal, prometheus, mqtt_consumer) takes to collect its metrics per run. A spike usually means a scrape target (e.g. node-exporter) is slow to respond or unreachable.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "ns" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"internal_gather\")\n  |> filter(fn: (r) => r._field == \"gather_time_ns\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Telegraf Memory Over Time",
+      "description": "Telegraf's Go heap allocation (alloc_bytes) vs. total memory obtained from the OS (sys_bytes). sys_bytes staying well above alloc_bytes is normal Go GC behavior, not a leak.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"internal_memstats\")\n  |> filter(fn: (r) => r._field == \"alloc_bytes\" or r._field == \"sys_bytes\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "InfluxDB Uptime",
+      "description": "Seconds since the InfluxDB process last started. An unexpected drop back to 0 means InfluxDB restarted or crashed.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"influxdb_uptime_seconds\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Grafana Process Memory",
+      "description": "Grafana server process's resident memory (RSS) — actual physical RAM in use, as reported by Grafana's own /metrics endpoint.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"grafana_process_resident_memory_bytes\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Mosquitto Clients Connected",
+      "description": "Number of MQTT clients currently connected to the Mosquitto broker ($SYS/broker/clients/connected).",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 20, "w": 6, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mosquitto\")\n  |> filter(fn: (r) => r._field == \"value\")\n  |> filter(fn: (r) => r.sys_topic == \"$SYS/broker/clients/connected\")\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Mosquitto Subscriptions",
+      "description": "Total number of subscriptions currently active on the broker ($SYS/broker/subscriptions/count).",
+      "type": "stat",
+      "gridPos": { "x": 6, "y": 20, "w": 6, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mosquitto\")\n  |> filter(fn: (r) => r._field == \"value\")\n  |> filter(fn: (r) => r.sys_topic == \"$SYS/broker/subscriptions/count\")\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Mosquitto Retained Messages",
+      "description": "Number of retained messages currently held by the broker ($SYS/broker/retained messages/count).",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 20, "w": 6, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mosquitto\")\n  |> filter(fn: (r) => r._field == \"value\")\n  |> filter(fn: (r) => r.sys_topic == \"$SYS/broker/retained messages/count\")\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Mosquitto Messages Stored",
+      "description": "Number of messages currently held in the broker's message store ($SYS/broker/messages/stored) — includes retained messages and messages queued for offline clients.",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 20, "w": 6, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mosquitto\")\n  |> filter(fn: (r) => r._field == \"value\")\n  |> filter(fn: (r) => r.sys_topic == \"$SYS/broker/messages/stored\")\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Mosquitto Message Throughput",
+      "description": "Messages per second sent and received by the broker, derived from the cumulative $SYS/broker/messages/sent and .../received counters.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 24, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mosquitto\")\n  |> filter(fn: (r) => r._field == \"value\")\n  |> filter(fn: (r) => r.sys_topic == \"$SYS/broker/messages/sent\" or r.sys_topic == \"$SYS/broker/messages/received\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Mosquitto Byte Throughput",
+      "description": "Bytes per second sent and received by the broker, derived from the cumulative $SYS/broker/bytes/sent and .../received counters.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 24, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "Bps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mosquitto\")\n  |> filter(fn: (r) => r._field == \"value\")\n  |> filter(fn: (r) => r.sys_topic == \"$SYS/broker/bytes/sent\" or r.sys_topic == \"$SYS/broker/bytes/received\")\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    }
+  ]
+}

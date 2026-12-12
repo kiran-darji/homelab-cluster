@@ -1,0 +1,85 @@
+# Pinned to the node labeled role=storage (today: your control-plane node,
+# since the dedicated storage worker isn't joined yet — see README). Uses
+# k3s's built-in local-path provisioner, so the PV is tied to whichever node
+# it first binds on; see README for the one-time data-migration steps for
+# when the storage worker joins later.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: influxdb-data
+  namespace: docker-stack
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: influxdb
+  namespace: docker-stack
+  labels:
+    app: influxdb
+    stack: docker-stack
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # ReadWriteOnce local-path volume can't be mounted by two pods at once
+  selector:
+    matchLabels:
+      app: influxdb
+  template:
+    metadata:
+      labels:
+        app: influxdb
+        stack: docker-stack
+    spec:
+      nodeSelector:
+        role: storage
+      containers:
+        - name: influxdb
+          image: influxdb:2
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8086
+          env:
+            # Container logs are written to the node's SD card; warn+ only
+            # (info logs every compaction and snapshot).
+            - name: INFLUXD_LOG_LEVEL
+              value: "warn"
+            - name: DOCKER_INFLUXDB_INIT_MODE
+              value: "setup"
+            - name: DOCKER_INFLUXDB_INIT_USERNAME
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_USERNAME } }
+            - name: DOCKER_INFLUXDB_INIT_PASSWORD
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_PASSWORD } }
+            - name: DOCKER_INFLUXDB_INIT_ORG
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_ORG } }
+            - name: DOCKER_INFLUXDB_INIT_BUCKET
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_BUCKET } }
+            - name: DOCKER_INFLUXDB_INIT_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_ADMIN_TOKEN } }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/influxdb2
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: influxdb-data
+---
+# type: LoadBalancer uses k3s's built-in ServiceLB (Klipper) — binds 8086 on
+# the node's real IP, same reachability as compose's `ports: ["8086:8086"]`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: influxdb
+  namespace: docker-stack
+spec:
+  type: LoadBalancer
+  selector:
+    app: influxdb
+  ports:
+    - port: 8086
+      targetPort: 8086

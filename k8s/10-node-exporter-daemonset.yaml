@@ -1,0 +1,63 @@
+# One node-exporter pod per node, present or future — this is what makes
+# "add a device, it's automatically monitored" true. hostNetwork/hostPID and
+# the /proc,/sys,/ mounts mirror the old `network_mode: host` compose setup,
+# for the same reason: accurate host-level network-interface stats.
+#
+# Same exposure caveat as the compose version: hostNetwork means /metrics on
+# port 9100 binds to all of the node's real interfaces, not just the cluster
+# network. See README for the required host firewall rule on every node.
+#
+# Scraped by the telegraf-kubelet DaemonSet pod on the same node (see
+# telegraf/telegraf-kubelet.conf), which tags it with that node's name.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  namespace: docker-stack
+  labels:
+    app: node-exporter
+    stack: docker-stack
+spec:
+  selector:
+    matchLabels:
+      app: node-exporter
+  template:
+    metadata:
+      labels:
+        app: node-exporter
+        stack: docker-stack
+    spec:
+      hostNetwork: true
+      hostPID: true
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: node-exporter
+          image: prom/node-exporter:latest
+          imagePullPolicy: Always
+          args:
+            - "--path.procfs=/host/proc"
+            - "--path.sysfs=/host/sys"
+            - "--path.rootfs=/host/root"
+            - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($|/)"
+            - "--log.level=warn"
+          volumeMounts:
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: sys
+              mountPath: /host/sys
+              readOnly: true
+            - name: root
+              mountPath: /host/root
+              readOnly: true
+      volumes:
+        - name: proc
+          hostPath:
+            path: /proc
+        - name: sys
+          hostPath:
+            path: /sys
+        - name: root
+          hostPath:
+            path: /

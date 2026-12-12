@@ -1,0 +1,512 @@
+{
+  "uid": "node-overview",
+  "title": "Node Overview",
+  "description": "Everything about one node: CPU, memory, disk, network, temperature, filesystems and the pods it runs. Pick the node at the top. For cluster-wide totals, see Cluster Overview.",
+  "tags": ["node"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "type": "query",
+        "datasource": { "type": "influxdb", "uid": "influxdb" },
+        "multi": false,
+        "includeAll": false,
+        "refresh": 2,
+        "sort": 1,
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: v.defaultBucket, tag: \"node_name\", predicate: (r) => r._measurement == \"node_load1\", start: -24h)"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU Busy",
+      "description": "Percentage of CPU time not spent idle, averaged across all cores. 100% means every core is fully utilized.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 70 },
+              { "color": "red", "value": 90 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_cpu_seconds_total\")\n  |> filter(fn: (r) => r._field == \"counter\")\n  |> filter(fn: (r) => r.mode == \"idle\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ r with _value: 100.0 - (r._value * 100.0) }))"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Memory Used",
+      "description": "Percentage of physical RAM in use: (MemTotal - MemAvailable) / MemTotal. MemAvailable already counts reclaimable cache/buffers, so this is real memory pressure.",
+      "type": "stat",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 75 },
+              { "color": "red", "value": 90 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_memory_MemTotal_bytes\" or r._measurement == \"node_memory_MemAvailable_bytes\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"node_name\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_measurement\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.node_memory_MemTotal_bytes and exists r.node_memory_MemAvailable_bytes)\n  |> map(fn: (r) => ({ _time: r._time, node_name: r.node_name, _value: (1.0 - r.node_memory_MemAvailable_bytes / r.node_memory_MemTotal_bytes) * 100.0 }))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Root FS Used",
+      "description": "Percentage of the root filesystem's (/) disk space in use.",
+      "type": "stat",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 80 },
+              { "color": "red", "value": 90 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_filesystem_size_bytes\" or r._measurement == \"node_filesystem_avail_bytes\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.mountpoint == \"/\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"node_name\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_measurement\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.node_filesystem_size_bytes and exists r.node_filesystem_avail_bytes)\n  |> map(fn: (r) => ({ _time: r._time, node_name: r.node_name, _value: (1.0 - r.node_filesystem_avail_bytes / r.node_filesystem_size_bytes) * 100.0 }))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Temperature",
+      "description": "SoC/board temperature, averaged over whichever hwmon/thermal_zone sensors node-exporter finds. Raspberry Pis start throttling at 80-85 °C.",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 70 },
+              { "color": "red", "value": 80 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_hwmon_temp_celsius\" or r._measurement == \"node_thermal_zone_temp\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Load Average",
+      "description": "Processes running or waiting for CPU, averaged over 1, 5 and 15 minutes. Above the core count means work is queuing up.",
+      "type": "stat",
+      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "displayName": "${__field.name}" },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_load1\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> rename(columns: { _value: \"1m\" })"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_load5\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> rename(columns: { _value: \"5m\" })"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_load15\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> rename(columns: { _value: \"15m\" })"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Up Since",
+      "description": "When this node last booted.",
+      "type": "stat",
+      "gridPos": { "x": 20, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "dateTimeFromNow", "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_boot_time_seconds\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) * 1000.0 }))\n  |> last()\n  |> group(columns: [\"node_name\"])\n  |> max(column: \"_time\")"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "CPU Cores",
+      "description": "Number of CPU cores node-exporter reports.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -5m)\n  |> filter(fn: (r) => r._measurement == \"node_cpu_seconds_total\" and r.mode == \"idle\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"cpu\"])\n  |> last()\n  |> group()\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Memory Total",
+      "description": "Physical RAM.",
+      "type": "stat",
+      "gridPos": { "x": 6, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "bytes", "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_memory_MemTotal_bytes\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> last()\n  |> group(columns: [\"node_name\"])\n  |> max(column: \"_time\")"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Pods",
+      "description": "Pods running on this node (last 5 minutes of kubelet stats).",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -5m)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\" and r._field == \"cpu_usage_nanocores\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"namespace\", \"pod_name\"])\n  |> last()\n  |> group()\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Containers",
+      "description": "Containers running on this node (last 5 minutes of kubelet stats).",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 4, "w": 6, "h": 3 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "text" } },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -5m)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\" and r._field == \"cpu_usage_nanocores\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"namespace\", \"pod_name\", \"container_name\"])\n  |> last()\n  |> group()\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "CPU Busy per Core",
+      "description": "CPU Busy % for each core, so one pegged core stands out even when the average looks fine.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 7, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "displayName": "cpu ${__field.labels.cpu}"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_cpu_seconds_total\")\n  |> filter(fn: (r) => r._field == \"counter\")\n  |> filter(fn: (r) => r.mode == \"idle\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> group(columns: [\"cpu\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({ r with _value: 100.0 - (r._value * 100.0) }))"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Memory",
+      "description": "RAM in use (MemTotal - MemAvailable) against total RAM.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 7, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_memory_MemTotal_bytes\" or r._measurement == \"node_memory_MemAvailable_bytes\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_measurement\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.node_memory_MemTotal_bytes and exists r.node_memory_MemAvailable_bytes)\n  |> map(fn: (r) => ({ _time: r._time, Used: r.node_memory_MemTotal_bytes - r.node_memory_MemAvailable_bytes, Total: r.node_memory_MemTotal_bytes }))\n  |> sort(columns: [\"_time\"])"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Temperature",
+      "description": "Temperature over time, to spot throttling risk under sustained load.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 15, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "celsius", "displayName": "Temperature" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_hwmon_temp_celsius\" or r._measurement == \"node_thermal_zone_temp\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Load Average",
+      "description": "1, 5 and 15 minute load averages.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 15, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "displayName": "${__field.name}" },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_load1\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> rename(columns: { _value: \"1m\" })"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_load5\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> rename(columns: { _value: \"5m\" })"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_load15\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> group(columns: [\"node_name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> rename(columns: { _value: \"15m\" })"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Network Traffic",
+      "description": "Bytes per second received (rx) and transmitted (tx) per interface. Loopback and per-pod veth interfaces are excluded; cni0/flannel.1 are the k3s pod network.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 23, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "Bps", "displayName": "${__field.labels.device} ${__field.labels.dir}" },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "a = from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_network_receive_bytes_total\")\n  |> filter(fn: (r) => r._field == \"counter\")\n  |> filter(fn: (r) => r.device != \"lo\" and r.device !~ /^veth/)\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> set(key: \"dir\", value: \"rx\")\n\nb = from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_network_transmit_bytes_total\")\n  |> filter(fn: (r) => r._field == \"counter\")\n  |> filter(fn: (r) => r.device != \"lo\" and r.device !~ /^veth/)\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> set(key: \"dir\", value: \"tx\")\n\nunion(tables: [a, b])\n  |> group(columns: [\"node_name\", \"device\", \"dir\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Disk I/O",
+      "description": "Bytes per second read and written per block device (loop/ram/zram excluded).",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 23, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": { "unit": "Bps", "displayName": "${__field.labels.device} ${__field.labels.dir}" },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "a = from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_disk_read_bytes_total\")\n  |> filter(fn: (r) => r._field == \"counter\")\n  |> filter(fn: (r) => r.device !~ /^(loop|ram|zram)/)\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> set(key: \"dir\", value: \"read\")\n\nb = from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_disk_written_bytes_total\")\n  |> filter(fn: (r) => r._field == \"counter\")\n  |> filter(fn: (r) => r.device !~ /^(loop|ram|zram)/)\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> set(key: \"dir\", value: \"write\")\n\nunion(tables: [a, b])\n  |> group(columns: [\"node_name\", \"device\", \"dir\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "Filesystems",
+      "description": "Size, free space and percent used for every mounted filesystem (tmpfs excluded, since it's RAM-backed).",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 31, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*_bytes" },
+            "properties": [{ "id": "unit", "value": "bytes" }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "used_percent" },
+            "properties": [
+              { "id": "unit", "value": "percent" },
+              { "id": "max", "value": 100 },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "orange", "value": 80 },
+                    { "color": "red", "value": 90 }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": { "type": "gauge", "mode": "basic" }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_filesystem_size_bytes\" or r._measurement == \"node_filesystem_avail_bytes\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.fstype != \"tmpfs\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> last()\n  |> group(columns: [\"mountpoint\", \"_measurement\"])\n  |> max(column: \"_time\")\n  |> group()\n  |> pivot(rowKey: [\"mountpoint\"], columnKey: [\"_measurement\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({\n      mountpoint: r.mountpoint,\n      size_bytes: r.node_filesystem_size_bytes,\n      avail_bytes: r.node_filesystem_avail_bytes,\n      used_percent: (1.0 - r.node_filesystem_avail_bytes / r.node_filesystem_size_bytes) * 100.0,\n    }))\n  |> sort(columns: [\"mountpoint\"])"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "Filesystem Usage Over Time",
+      "description": "Percent used over time for every mounted filesystem (tmpfs excluded), so growth trends are visible.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 31, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "displayName": "${__field.labels.mountpoint}"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"node_filesystem_size_bytes\" or r._measurement == \"node_filesystem_avail_bytes\")\n  |> filter(fn: (r) => r._field == \"gauge\")\n  |> filter(fn: (r) => r.fstype != \"tmpfs\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"node_name\", \"mountpoint\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_measurement\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.node_filesystem_size_bytes and exists r.node_filesystem_avail_bytes)\n  |> map(fn: (r) => ({ _time: r._time, node_name: r.node_name, mountpoint: r.mountpoint, _value: (1.0 - r.node_filesystem_avail_bytes / r.node_filesystem_size_bytes) * 100.0 }))"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Pods on this Node",
+      "description": "Every pod running on this node with its current CPU and memory use, busiest first. For per-container graphs, open Pod / Container Overview.",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 39, "w": 24, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "cpu" },
+            "properties": [
+              { "id": "displayName", "value": "CPU (% of a core)" },
+              { "id": "unit", "value": "percent" },
+              { "id": "decimals", "value": 1 }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "memory" },
+            "properties": [
+              { "id": "displayName", "value": "Memory" },
+              { "id": "unit", "value": "bytes" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -5m)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\")\n  |> filter(fn: (r) => r._field == \"cpu_usage_nanocores\" or r._field == \"memory_working_set_bytes\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> last()\n  |> group(columns: [\"namespace\", \"pod_name\", \"container_name\", \"_field\"])\n  |> max(column: \"_time\")\n  |> group(columns: [\"namespace\", \"pod_name\", \"_field\"])\n  |> reduce(fn: (r, accumulator) => ({ sum: accumulator.sum + float(v: r._value), n: accumulator.n + 1 }), identity: { sum: 0.0, n: 0 })\n  |> group()\n  |> pivot(rowKey: [\"namespace\", \"pod_name\", \"n\"], columnKey: [\"_field\"], valueColumn: \"sum\")\n  |> map(fn: (r) => ({ namespace: r.namespace, pod: r.pod_name, containers: r.n,\n      cpu: r.cpu_usage_nanocores / 10000000.0, memory: r.memory_working_set_bytes }))\n  |> sort(columns: [\"cpu\"], desc: true)"
+        }
+      ]
+    }
+  ]
+}

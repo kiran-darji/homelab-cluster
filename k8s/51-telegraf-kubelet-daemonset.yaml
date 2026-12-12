@@ -1,0 +1,50 @@
+# One per node — polls that node's own kubelet for per-pod/per-container
+# resource stats (see telegraf/telegraf-kubelet.conf). This is the
+# Kubernetes-native replacement for the old Docker-socket-based
+# inputs.docker, and it scales to newly-joined devices automatically, same
+# as node-exporter.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: telegraf-kubelet
+  namespace: docker-stack
+  labels:
+    app: telegraf-kubelet
+    stack: docker-stack
+spec:
+  selector:
+    matchLabels:
+      app: telegraf-kubelet
+  template:
+    metadata:
+      labels:
+        app: telegraf-kubelet
+        stack: docker-stack
+    spec:
+      serviceAccountName: telegraf-kubelet-sa
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: telegraf-kubelet
+          image: telegraf:latest
+          imagePullPolicy: Always
+          env:
+            - name: HOSTIP
+              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: INFLUXDB_INIT_ORG
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_ORG } }
+            - name: INFLUXDB_INIT_BUCKET
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_BUCKET } }
+            - name: INFLUXDB_INIT_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_ADMIN_TOKEN } }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/telegraf/telegraf.conf
+              subPath: telegraf-kubelet.conf
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: telegraf-kubelet-config

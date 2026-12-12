@@ -1,0 +1,75 @@
+# Two service accounts, scoped as tightly as their job needs:
+#
+# - telegraf-sa: the central Telegraf's identity. Its pod-reader Role was for
+#   discovering node-exporter pods; that scrape now runs per node in the
+#   telegraf-kubelet DaemonSet, so the Role is unused and kept only so an
+#   existing cluster's objects still match this file. Safe to delete.
+#
+# - telegraf-kubelet-sa: lets the per-node Telegraf DaemonSet call its own
+#   node's kubelet /stats/summary endpoint (inputs.kubernetes) to get
+#   per-pod/per-container resource usage — the Kubernetes-native replacement
+#   for the old inputs.docker/docker.sock per-container stats. Kubelet
+#   authorization is enforced via a SubjectAccessReview against the
+#   cluster-scoped `nodes/stats` resource, so this has to be a ClusterRole
+#   (RBAC has no concept of "only your own node").
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: telegraf-sa
+  namespace: docker-stack
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: telegraf-pod-reader
+  namespace: docker-stack
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: telegraf-pod-reader
+  namespace: docker-stack
+subjects:
+  - kind: ServiceAccount
+    name: telegraf-sa
+    namespace: docker-stack
+roleRef:
+  kind: Role
+  name: telegraf-pod-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: telegraf-kubelet-sa
+  namespace: docker-stack
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: telegraf-kubelet-stats-reader
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/stats", "nodes/proxy"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: telegraf-kubelet-stats-reader
+subjects:
+  - kind: ServiceAccount
+    name: telegraf-kubelet-sa
+    namespace: docker-stack
+roleRef:
+  kind: ClusterRole
+  name: telegraf-kubelet-stats-reader
+  apiGroup: rbac.authorization.k8s.io

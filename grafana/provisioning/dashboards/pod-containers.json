@@ -1,0 +1,173 @@
+{
+  "uid": "pod-containers",
+  "title": "Pod / Container Overview",
+  "description": "Per-pod and per-container resource usage from each node's kubelet, filterable by node, namespace and pod.",
+  "tags": ["kubernetes", "containers"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "type": "query",
+        "datasource": { "type": "influxdb", "uid": "influxdb" },
+        "multi": true,
+        "includeAll": true,
+        "refresh": 2,
+        "sort": 1,
+        "current": { "text": "All", "value": "$__all" },
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: v.defaultBucket, tag: \"node_name\", predicate: (r) => r._measurement == \"kubernetes_pod_container\", start: -24h)"
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": { "type": "influxdb", "uid": "influxdb" },
+        "multi": true,
+        "includeAll": true,
+        "refresh": 2,
+        "current": { "text": "All", "value": "$__all" },
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: v.defaultBucket, tag: \"namespace\", predicate: (r) => r._measurement == \"kubernetes_pod_container\" and (r.node_name =~ /^${node:regex}$/), start: -6h)"
+      },
+      {
+        "name": "pod_name",
+        "label": "Pod",
+        "type": "query",
+        "datasource": { "type": "influxdb", "uid": "influxdb" },
+        "multi": true,
+        "includeAll": true,
+        "refresh": 2,
+        "current": { "text": "All", "value": "$__all" },
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: v.defaultBucket, tag: \"pod_name\", predicate: (r) => r._measurement == \"kubernetes_pod_container\" and (r.node_name =~ /^${node:regex}$/) and (r.namespace =~ /^${namespace:regex}$/), start: -6h)"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Containers Reporting",
+      "description": "Number of distinct containers that reported metrics in the last 5 minutes, across the selected nodes/namespaces/pods.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -5m)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\" and r._field == \"cpu_usage_nanocores\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> filter(fn: (r) => r.namespace =~ /^${namespace:regex}$/)\n  |> filter(fn: (r) => r.pod_name =~ /^${pod_name:regex}$/)\n  |> group(columns: [\"node_name\", \"namespace\", \"pod_name\", \"container_name\"])\n  |> last()\n  |> group()\n  |> count()"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Pod Placement",
+      "description": "Which node each pod is running on, and how many containers it has (from the last 5 minutes of kubelet stats).",
+      "type": "table",
+      "gridPos": { "x": 6, "y": 0, "w": 18, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: -5m)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\" and r._field == \"cpu_usage_nanocores\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> filter(fn: (r) => r.namespace =~ /^${namespace:regex}$/)\n  |> filter(fn: (r) => r.pod_name =~ /^${pod_name:regex}$/)\n  |> group(columns: [\"node_name\", \"namespace\", \"pod_name\", \"container_name\"])\n  |> last()\n  |> group(columns: [\"node_name\", \"namespace\", \"pod_name\"])\n  |> count()\n  |> group()\n  |> map(fn: (r) => ({ node: r.node_name, namespace: r.namespace, pod: r.pod_name, containers: r._value }))\n  |> sort(columns: [\"node\", \"namespace\", \"pod\"])"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "CPU % by Container",
+      "description": "CPU usage per container, as % of one core (100% = one full core).",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 24, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "displayName": "${__field.labels.container_name} @ ${__field.labels.node_name}"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\")\n  |> filter(fn: (r) => r._field == \"cpu_usage_nanocores\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> filter(fn: (r) => r.namespace =~ /^${namespace:regex}$/)\n  |> filter(fn: (r) => r.pod_name =~ /^${pod_name:regex}$/)\n  |> map(fn: (r) => ({ r with _value: float(v: r._value) / 1000000000.0 * 100.0 }))\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Memory Working Set by Container",
+      "description": "Working-set memory per container (what the kernel counts against a memory limit).",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "displayName": "${__field.labels.container_name} @ ${__field.labels.node_name}"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\")\n  |> filter(fn: (r) => r._field == \"memory_working_set_bytes\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> filter(fn: (r) => r.namespace =~ /^${namespace:regex}$/)\n  |> filter(fn: (r) => r.pod_name =~ /^${pod_name:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Network I/O by Pod",
+      "description": "Bytes per second received/transmitted per pod.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "displayName": "${__field.labels.pod_name} @ ${__field.labels.node_name} ${__field.labels._field}"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_network\")\n  |> filter(fn: (r) => r._field == \"rx_bytes\" or r._field == \"tx_bytes\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> filter(fn: (r) => r.namespace =~ /^${namespace:regex}$/)\n  |> filter(fn: (r) => r.pod_name =~ /^${pod_name:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Root Filesystem Usage by Container",
+      "description": "Bytes each container has written to its own writable layer.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 24, "w": 24, "h": 8 },
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "displayName": "${__field.labels.container_name} @ ${__field.labels.node_name}"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"kubernetes_pod_container\")\n  |> filter(fn: (r) => r._field == \"rootfs_used_bytes\")\n  |> filter(fn: (r) => r.node_name =~ /^${node:regex}$/)\n  |> filter(fn: (r) => r.namespace =~ /^${namespace:regex}$/)\n  |> filter(fn: (r) => r.pod_name =~ /^${pod_name:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    }
+  ]
+}

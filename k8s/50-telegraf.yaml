@@ -1,0 +1,48 @@
+# Central, single-replica Telegraf: outputs to InfluxDB, self-monitoring,
+# Mosquitto $SYS subscription, and Prometheus-format scraping (including
+# auto-discovery of every node-exporter pod cluster-wide). Stateless, so it
+# isn't pinned to the storage node — the scheduler can place it anywhere.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: telegraf
+  namespace: docker-stack
+  labels:
+    app: telegraf
+    stack: docker-stack
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: telegraf
+  template:
+    metadata:
+      labels:
+        app: telegraf
+        stack: docker-stack
+    spec:
+      serviceAccountName: telegraf-sa
+      containers:
+        - name: telegraf
+          image: telegraf:latest
+          imagePullPolicy: Always
+          env:
+            - name: INFLUXDB_INIT_ORG
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_ORG } }
+            - name: INFLUXDB_INIT_BUCKET
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_BUCKET } }
+            - name: INFLUXDB_INIT_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: INFLUXDB_INIT_ADMIN_TOKEN } }
+            - name: MOSQUITTO_USERNAME
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: MOSQUITTO_USERNAME } }
+            - name: MOSQUITTO_PASSWORD
+              valueFrom: { secretKeyRef: { name: stack-secrets, key: MOSQUITTO_PASSWORD } }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/telegraf/telegraf.conf
+              subPath: telegraf.conf
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: telegraf-config
